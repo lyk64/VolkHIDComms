@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Import after Microsoft.Cpp.props:  <Import Project="external\VolkHIDComms\VolkHIDComms.props" />
+  If more than one copy of VolkHIDComms is imported, the first wins; set VolkHIDCommsDir first to pick one.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <PropertyGroup Condition="'$(VolkHIDCommsDir)' == ''">
+    <VolkHIDCommsDir>$(MSBuildThisFileDirectory)</VolkHIDCommsDir>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(VolkHIDCommsDir)' == '$(MSBuildThisFileDirectory)'">
+    <ExternalIncludePath>$(VolkHIDCommsDir)include;$(ExternalIncludePath)</ExternalIncludePath>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(VolkHIDCommsDir)' == '$(MSBuildThisFileDirectory)'">
+    <ProjectReference Include="$(VolkHIDCommsDir)VolkHIDComms.vcxproj">
+      <Project>{d293b7e4-b5e6-44c4-83d0-d63812c4cbf1}</Project>
+    </ProjectReference>
+  </ItemGroup>
+
+  <Target Name="VolkHIDCommsCheckRequirements" BeforeTargets="ResolveProjectReferences;PrepareForBuild">
+    <Error Code="VOLKHIDCOMMS001"
+           Condition="'$(Platform)' != 'x64'"
+           Text="VolkHIDComms only supports x64, but this project is building for '$(Platform)'." />
+  </Target>
+
+  <Target Name="VolkHIDCommsCheckCompileSettings" BeforeTargets="ClCompile" Condition="'@(ClCompile)' != ''">
+    <ItemGroup>
+      <_VolkHIDCommsCheckedSource Include="@(ClCompile)" Condition="'%(ClCompile.ExcludedFromBuild)' != 'true' and '%(ClCompile.CompileAs)' != 'CompileAsC'" />
+    </ItemGroup>
+    <Error Code="VOLKHIDCOMMS002"
+           Condition="'%(_VolkHIDCommsCheckedSource.LanguageStandard)' == '' or '%(_VolkHIDCommsCheckedSource.LanguageStandard)' == 'Default' or '%(_VolkHIDCommsCheckedSource.LanguageStandard)' == 'stdcpp14'"
+           Text="VolkHIDComms requires C++17 or later, but this project compiles as '%(_VolkHIDCommsCheckedSource.LanguageStandard)'. Set C/C++ > Language > C++ Language Standard to ISO C++17 (/std:c++17) or later." />
+    <Error Code="VOLKHIDCOMMS003"
+           Condition="'%(_VolkHIDCommsCheckedSource.RuntimeLibrary)' == 'MultiThreadedDLL' or '%(_VolkHIDCommsCheckedSource.RuntimeLibrary)' == 'MultiThreadedDebugDLL'"
+           Text="VolkHIDComms is built with the static runtime (/MT, /MTd), but this project uses '%(_VolkHIDCommsCheckedSource.RuntimeLibrary)'. Set C/C++ > Code Generation > Runtime Library to Multi-threaded (/MT) or Multi-threaded Debug (/MTd)." />
+  </Target>
+
+</Project>
