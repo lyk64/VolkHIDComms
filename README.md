@@ -3,9 +3,8 @@ A serial communication library for KMBox-style HID devices, with automatic devic
 
 ### Currently supports:
 - **Connection management**
-  - COM port enumeration from the registry
-  - Auto-connect that probes each port and detects the device type
-  - Disconnecting and connection state queries
+  - Background connect that probes each COM port and detects the device type
+  - Safe to use from several threads
 
 - **Supported devices**
   - Ferrum
@@ -13,8 +12,6 @@ A serial communication library for KMBox-style HID devices, with automatic devic
   - Generic KMBox B+ compatible devices
 
 - **Communication**
-  - Raw byte and string writes
-  - Reading responses with a timeout
   - Relative mouse movement through `km.move`
 
 ## Usage
@@ -24,14 +21,18 @@ VolkHIDComms builds as a static library. Add it as a submodule, reference `VolkH
 It logs through [VolkLog](https://github.com/lyk64/VolkLog), which it finds at `$(SolutionDir)external\VolkLog\include`, so the consuming solution needs VolkLog as a submodule too.
 
 ```cpp
+#include <chrono>
+#include <thread>
 #include <VolkHIDComms/hidcomms.hh>
 
 int main() {
-    volk::hid::Connection hid;
-    hid.auto_connect();
+    volk::hid::Mouse mouse;
+    mouse.connect();
 
-    if (hid.is_connected())
-        hid.move(10, -5);
+    while (mouse.is_connecting())
+        std::this_thread::sleep_for(std::chrono::milliseconds{ 10 });
+
+    mouse.move(10, -5);
 }
 ```
 

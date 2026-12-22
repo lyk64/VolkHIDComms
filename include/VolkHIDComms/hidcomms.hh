@@ -1,48 +1,34 @@
 #pragma once
-#include <windows.h>
+
+#include <atomic>
 #include <memory>
-#include <vector>
+#include <mutex>
 #include <string>
-#include <string_view>
+#include <thread>
 
 namespace volk::hid {
 
-class Connection {
+class Mouse {
 public:
-    struct ComPort {
-        std::string name;
-        std::string device_path;
-    };
+    void connect();
+    bool move(int x, int y);
 
-    Connection();
-
-    void auto_connect();
-    void disconnect();
-
-    bool write(const BYTE* data, DWORD length);
-    bool write(std::string_view data);
-    bool move(long x, long y);
-
-    std::string read_response(DWORD timeout_ms = 500);
-
-    bool is_connected() const { return com_port != nullptr; }
-    const std::vector<ComPort>& get_com_ports() const { return com_ports; }
-    const std::string& get_connected_to() const { return connected_to; }
-    const std::string& get_device() const { return device; }
+    [[nodiscard]] bool is_connecting() const noexcept { return connecting; }
+    [[nodiscard]] std::string device() const;
 
 private:
     struct PortCloser {
-        void operator()(HANDLE port) const { CloseHandle(port); }
+        void operator()(void* port) const;
     };
+    using Port = std::unique_ptr<void, PortCloser>;
 
-    bool find_com_ports();
-    HANDLE open_com_port(const char* port_name);
-    bool configure_com_port(HANDLE h_serial, DWORD baud_rate);
+    void find_device();
 
-    std::vector<ComPort> com_ports;
-    std::unique_ptr<void, PortCloser> com_port;
-    std::string connected_to;
-    std::string device;
+    mutable std::mutex mutex;
+    Port port;
+    std::string connected_device;
+    std::atomic<bool> connecting;
+    std::jthread connect_thread;
 };
 
 } // namespace volk::hid

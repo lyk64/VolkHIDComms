@@ -30,8 +30,8 @@
       <_VolkHIDCommsCheckedSource Include="@(ClCompile)" Condition="'%(ClCompile.ExcludedFromBuild)' != 'true' and '%(ClCompile.CompileAs)' != 'CompileAsC'" />
     </ItemGroup>
     <Error Code="VOLKHIDCOMMS002"
-           Condition="'%(_VolkHIDCommsCheckedSource.LanguageStandard)' == '' or '%(_VolkHIDCommsCheckedSource.LanguageStandard)' == 'Default' or '%(_VolkHIDCommsCheckedSource.LanguageStandard)' == 'stdcpp14'"
-           Text="VolkHIDComms requires C++17 or later, but this project compiles as '%(_VolkHIDCommsCheckedSource.LanguageStandard)'. Set C/C++ > Language > C++ Language Standard to ISO C++17 (/std:c++17) or later." />
+           Condition="'%(_VolkHIDCommsCheckedSource.LanguageStandard)' == '' or '%(_VolkHIDCommsCheckedSource.LanguageStandard)' == 'Default' or '%(_VolkHIDCommsCheckedSource.LanguageStandard)' == 'stdcpp14' or '%(_VolkHIDCommsCheckedSource.LanguageStandard)' == 'stdcpp17'"
+           Text="VolkHIDComms requires C++20 or later, but this project compiles as '%(_VolkHIDCommsCheckedSource.LanguageStandard)'. Set C/C++ > Language > C++ Language Standard to ISO C++20 (/std:c++20) or later." />
     <Error Code="VOLKHIDCOMMS003"
            Condition="'%(_VolkHIDCommsCheckedSource.RuntimeLibrary)' == 'MultiThreadedDLL' or '%(_VolkHIDCommsCheckedSource.RuntimeLibrary)' == 'MultiThreadedDebugDLL'"
            Text="VolkHIDComms is built with the static runtime (/MT, /MTd), but this project uses '%(_VolkHIDCommsCheckedSource.RuntimeLibrary)'. Set C/C++ > Code Generation > Runtime Library to Multi-threaded (/MT) or Multi-threaded Debug (/MTd)." />

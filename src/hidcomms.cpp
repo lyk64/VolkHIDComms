@@ -1,251 +1,194 @@
+#define NOMINMAX
 #include "VolkHIDComms/hidcomms.hh"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <format>
+#include <string_view>
+#include <utility>
+#include <vector>
+#include <windows.h>
+
 #include <VolkLog/log.hh>
 
 namespace volk::hid {
 
-static constexpr volk::log::Logger logger{ "hid" };
+namespace {
+    using namespace std::chrono_literals;
+    using namespace std::string_view_literals;
 
-Connection::Connection() {
-    find_com_ports();
-}
+    constexpr log::Logger logger{ "hid" };
 
-bool Connection::find_com_ports() {
-    com_ports.clear();
+    constexpr DWORD default_baud_rate = 115200;
+    constexpr DWORD fast_baud_rate = 4000000;
 
-    HKEY h_key;
-    if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, TEXT("HARDWARE\\DEVICEMAP\\SERIALCOMM"), 0, KEY_READ, &h_key) != ERROR_SUCCESS) {
-        logger.warn("No aim device connected (the SERIALCOMM registry key is missing).");
-        return false;
-    }
+    constexpr auto ferrum = "Ferrum"sv;
+    constexpr auto makcu = "Makcu"sv;
+    constexpr auto generic = "Generic B+"sv;
 
-    DWORD value_count, max_value_name_length;
-    if (RegQueryInfoKey(h_key, NULL, NULL, NULL, NULL, NULL, NULL, &value_count, &max_value_name_length, NULL, NULL, NULL) != ERROR_SUCCESS) {
-        RegCloseKey(h_key);
-        return false;
-    }
+    std::vector<std::string> com_ports() {
+        HKEY key;
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DEVICEMAP\\SERIALCOMM", 0, KEY_READ, &key) != ERROR_SUCCESS) return {};
 
-    std::vector<char> value_name(max_value_name_length + 1);
-    std::vector<BYTE> value_data(256);
-    DWORD value_name_length, value_data_length, type;
-
-    for (DWORD i = 0; i < value_count; i++) {
-        value_name_length = max_value_name_length + 1;
-        value_data_length = 256;
-
-        if (RegEnumValueA(h_key, i, value_name.data(), &value_name_length, NULL, &type, value_data.data(), &value_data_length) == ERROR_SUCCESS) {
-            if (type == REG_SZ) {
-                ComPort port;
-                port.name = std::string(reinterpret_cast<char*>(value_data.data()));
-                port.device_path = std::string(value_name.data());
-                com_ports.push_back(port);
-            }
+        std::vector<std::string> ports;
+        for (DWORD i = 0;; ++i) {
+            std::array<char, 256> value{};
+            std::array<char, 256> port{};
+            DWORD value_size = static_cast<DWORD>(value.size());
+            DWORD port_size = static_cast<DWORD>(port.size() - 1);
+            if (RegEnumValueA(key, i, value.data(), &value_size, nullptr, nullptr, reinterpret_cast<BYTE*>(port.data()), &port_size) != ERROR_SUCCESS) break;
+            ports.emplace_back(port.data());
         }
+        RegCloseKey(key);
+        return ports;
     }
 
-    RegCloseKey(h_key);
+    HANDLE open_port(const std::string& name) {
+        const HANDLE port = CreateFileA(("\\\\.\\" + name).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (port != INVALID_HANDLE_VALUE) return port;
 
-    return true;
-}
-
-HANDLE Connection::open_com_port(const char* port_name) {
-    HANDLE h_serial = CreateFileA(("\\\\.\\" + std::string(port_name)).c_str(),
-        GENERIC_READ | GENERIC_WRITE, 0, NULL,
-        OPEN_EXISTING, 0, NULL);
-
-    if (h_serial == INVALID_HANDLE_VALUE) {
-        logger.error("Failed to open port {} (error {}).", port_name, GetLastError());
-        return INVALID_HANDLE_VALUE;
+        logger.error("Failed to open {} (error {}).", name, GetLastError());
+        return nullptr;
     }
 
-    constexpr DWORD write_timeout_ms = 100;
+    bool set_timeouts(HANDLE port) {
+        COMMTIMEOUTS timeouts{ .ReadIntervalTimeout = MAXDWORD, .WriteTotalTimeoutConstant = 100 };
+        if (SetCommTimeouts(port, &timeouts)) return true;
 
-    COMMTIMEOUTS timeouts = { 0 };
-    timeouts.ReadIntervalTimeout = MAXDWORD;
-    timeouts.ReadTotalTimeoutConstant = 0;
-    timeouts.ReadTotalTimeoutMultiplier = 0;
-    timeouts.WriteTotalTimeoutConstant = write_timeout_ms;
-    timeouts.WriteTotalTimeoutMultiplier = 0;
-
-    if (!SetCommTimeouts(h_serial, &timeouts)) {
-        logger.error("Failed to set timeouts (error {}).", GetLastError());
-        CloseHandle(h_serial);
-        return INVALID_HANDLE_VALUE;
-    }
-
-    connected_to = port_name;
-    return h_serial;
-}
-
-bool Connection::configure_com_port(HANDLE h, DWORD baud_rate) {
-    DCB dcb = { 0 };
-    dcb.DCBlength = sizeof(dcb);
-
-    if (!GetCommState(h, &dcb)) {
-        logger.error("Failed to get the COM state (error {}).", GetLastError());
+        logger.error("Failed to set the timeouts (error {}).", GetLastError());
         return false;
     }
 
-    dcb.BaudRate = baud_rate;
-    dcb.ByteSize = 8;
-    dcb.StopBits = ONESTOPBIT;
-    dcb.Parity = NOPARITY;
+    bool set_baud_rate(HANDLE port, DWORD baud_rate) {
+        DCB state{ .DCBlength = sizeof(DCB) };
+        if (GetCommState(port, &state)) {
+            state.BaudRate = baud_rate;
+            state.ByteSize = 8;
+            state.StopBits = ONESTOPBIT;
+            state.Parity = NOPARITY;
+            if (SetCommState(port, &state)) return true;
+        }
 
-    if (!SetCommState(h, &dcb)) {
-        logger.error("Failed to set the COM state (error {}).", GetLastError());
+        logger.error("Failed to set the baud rate (error {}).", GetLastError());
         return false;
     }
 
-    return true;
-}
-
-void Connection::disconnect() {
-    com_port.reset();
-    connected_to.clear();
-    device.clear();
-}
-
-bool Connection::write(const BYTE* data, DWORD length) {
-    if (!is_connected()) return false;
-
-    DWORD bytes_written;
-    if (!WriteFile(com_port.get(), data, length, &bytes_written, NULL) || bytes_written != length) {
-        logger.error("Failed to write (error {}).", GetLastError());
-        disconnect();
-        return false;
+    bool write(HANDLE port, std::string_view data) {
+        DWORD written{};
+        if (!WriteFile(port, data.data(), static_cast<DWORD>(data.size()), &written, nullptr)) {
+            logger.error("Failed to write (error {}).", GetLastError());
+            return false;
+        }
+        if (written != data.size()) {
+            logger.error("The device stopped accepting data.");
+            return false;
+        }
+        return true;
     }
-    return true;
-}
 
-bool Connection::write(std::string_view data) {
-    return write(reinterpret_cast<const BYTE*>(data.data()), static_cast<DWORD>(data.size()));
-}
+    std::string read_reply(HANDLE port) {
+        using Clock = std::chrono::steady_clock;
+        constexpr auto timeout = 1s;
+        constexpr auto quiet_after_reply = 30ms;
 
-bool Connection::move(long x, long y) {
-    return write("km.move(" + std::to_string(x) + "," + std::to_string(y) + ")\r");
-}
-
-std::string Connection::read_response(DWORD timeout_ms) {
-    if (!is_connected()) return "";
-
-    constexpr ULONGLONG quiet_after_reply_ms = 30;
-
-    std::string result;
-    BYTE buffer[1024];
-    ULONGLONG start_time = GetTickCount64();
-    ULONGLONG last_data_time = 0;
-
-    while (GetTickCount64() - start_time < timeout_ms) {
-        DWORD bytes_read;
-        if (ReadFile(com_port.get(), buffer, sizeof(buffer), &bytes_read, NULL)) {
-            if (bytes_read > 0) {
-                result.append(reinterpret_cast<char*>(buffer), bytes_read);
-                last_data_time = GetTickCount64();
+        std::string reply;
+        std::array<char, 1024> buffer;
+        const auto latest_end = Clock::now() + timeout;
+        auto end = latest_end;
+        while (Clock::now() < end) {
+            DWORD count{};
+            if (!ReadFile(port, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr)) {
+                logger.error("Failed to read (error {}).", GetLastError());
+                break;
+            }
+            if (count > 0) {
+                reply.append(buffer.data(), count);
+                end = std::min(latest_end, Clock::now() + quiet_after_reply);
             }
             else {
-                if (!result.empty() && GetTickCount64() - last_data_time >= quiet_after_reply_ms)
-                    break;
-                Sleep(10);
+                std::this_thread::sleep_for(10ms);
             }
         }
-        else {
-            logger.error("Failed to read (error {}).", GetLastError());
-            break;
-        }
+        return reply;
     }
 
-    return result;
+    std::string_view ask_name(HANDLE port, DWORD baud_rate) {
+        if (!set_baud_rate(port, baud_rate)) return {};
+        std::this_thread::sleep_for(100ms);
+        PurgeComm(port, PURGE_RXCLEAR | PURGE_TXCLEAR);
+
+        if (!write(port, "km.version()\r\n")) return {};
+        const std::string reply = read_reply(port);
+        if (reply.contains("Ferrum")) return ferrum;
+        if (reply.contains("MAKCU")) return makcu;
+        return reply.empty() ? ""sv : generic;
+    }
+
+    std::string_view identify(HANDLE port) {
+        constexpr auto makcu_fast_mode = "\xDE\xAD\x05\x00\xA5\x00\x09\x3D\x00"sv;
+
+        const auto name = ask_name(port, default_baud_rate);
+        if (name == generic) return name;
+        if (name == ferrum) return set_baud_rate(port, fast_baud_rate) ? name : ""sv;
+        if (name == makcu) {
+            if (!write(port, makcu_fast_mode)) return {};
+            read_reply(port);
+        }
+
+        const auto fast_name = ask_name(port, fast_baud_rate);
+        return fast_name == generic ? ""sv : fast_name;
+    }
 }
 
-void Connection::auto_connect() {
-    disconnect();
-    find_com_ports();
+void Mouse::PortCloser::operator()(void* port) const {
+    CloseHandle(port);
+}
 
-    const DWORD initial_baud_rate = 115200;
-    const DWORD high_baud_rate = 4000000;
-    const std::string_view version_cmd = "km.version()\r\n";
+void Mouse::connect() {
+    if (connecting.exchange(true)) return;
+    connect_thread = std::jthread([this] {
+        find_device();
+        connecting = false;
+    });
+}
 
-    BYTE makcu_baud_change_cmd[9] = { 0xDE, 0xAD, 0x05, 0x00, 0xA5, 0x00, 0x09, 0x3D, 0x00 };
+void Mouse::find_device() {
+    {
+        const std::scoped_lock lock{ mutex };
+        connected_device.clear();
+        port.reset();
+    }
 
-    for (const auto& port : com_ports) {
-        HANDLE h = open_com_port(port.name.c_str());
-        if (h == INVALID_HANDLE_VALUE)
-            continue;
+    for (const auto& name : com_ports()) {
+        Port candidate{ open_port(name) };
+        if (!candidate || !set_timeouts(candidate.get())) continue;
 
-        com_port.reset(h);
-        if (!configure_com_port(h, initial_baud_rate)) {
-            disconnect();
-            continue;
-        }
-
-        Sleep(100);
-
-        if (!write(version_cmd))
-            continue;
-
-        std::string resp = read_response(1000);
-
-        if (resp.find("Ferrum") != std::string::npos) {
-            if (!configure_com_port(h, high_baud_rate)) {
-                disconnect();
-                continue;
-            }
-            device = "Ferrum";
+        if (const auto device = identify(candidate.get()); !device.empty()) {
+            const std::scoped_lock lock{ mutex };
+            port = std::move(candidate);
+            connected_device = std::format("{} on {}", device, name);
+            logger.info("Connected to {}.", connected_device);
             return;
-        }
-        else if (resp.find("MAKCU") != std::string::npos) {
-            if (!write(makcu_baud_change_cmd, sizeof(makcu_baud_change_cmd)))
-                continue;
-
-            read_response(1000);
-
-            if (!configure_com_port(h, high_baud_rate)) {
-                disconnect();
-                continue;
-            }
-
-            PurgeComm(h, PURGE_RXCLEAR | PURGE_TXCLEAR);
-            Sleep(100);
-
-            if (!write(version_cmd))
-                continue;
-
-            std::string verify_resp = read_response(1000);
-            if (verify_resp.find("km.MAKCU") != std::string::npos) {
-                device = "Makcu";
-                return;
-            }
-
-            disconnect();
-        }
-        else if (!resp.empty()) {
-            device = "Generic B+";
-            return;
-        }
-        else {
-            if (!configure_com_port(h, high_baud_rate)) {
-                disconnect();
-                continue;
-            }
-
-            Sleep(100);
-
-            if (!write(version_cmd))
-                continue;
-
-            resp = read_response(1000);
-
-            if (resp.find("Ferrum") != std::string::npos) {
-                device = "Ferrum";
-                return;
-            }
-            else if (resp.find("km.MAKCU") != std::string::npos) {
-                device = "Makcu";
-                return;
-            }
-
-            disconnect();
         }
     }
+
+    logger.warn("No device found.");
+}
+
+bool Mouse::move(int x, int y) {
+    const std::scoped_lock lock{ mutex };
+    if (!port) return false;
+    if (write(port.get(), std::format("km.move({},{})\r", x, y))) return true;
+
+    connected_device.clear();
+    port.reset();
+    return false;
+}
+
+std::string Mouse::device() const {
+    const std::scoped_lock lock{ mutex };
+    return connected_device;
 }
 
 } // namespace volk::hid
