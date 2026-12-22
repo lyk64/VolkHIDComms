@@ -57,11 +57,13 @@ HANDLE Connection::open_com_port(const char* port_name) {
         return INVALID_HANDLE_VALUE;
     }
 
+    constexpr DWORD write_timeout_ms = 100;
+
     COMMTIMEOUTS timeouts = { 0 };
     timeouts.ReadIntervalTimeout = MAXDWORD;
     timeouts.ReadTotalTimeoutConstant = 0;
     timeouts.ReadTotalTimeoutMultiplier = 0;
-    timeouts.WriteTotalTimeoutConstant = 0;
+    timeouts.WriteTotalTimeoutConstant = write_timeout_ms;
     timeouts.WriteTotalTimeoutMultiplier = 0;
 
     if (!SetCommTimeouts(h_serial, &timeouts)) {
@@ -97,8 +99,7 @@ bool Connection::configure_com_port(HANDLE h, DWORD baud_rate) {
 }
 
 void Connection::disconnect() {
-    CloseHandle(com_port);
-    com_port = 0;
+    com_port.reset();
     connected_to.clear();
     device.clear();
 }
@@ -107,7 +108,7 @@ bool Connection::write(const BYTE* data, DWORD length) {
     if (!is_connected()) return false;
 
     DWORD bytes_written;
-    if (!WriteFile(com_port, data, length, &bytes_written, NULL) || bytes_written != length) {
+    if (!WriteFile(com_port.get(), data, length, &bytes_written, NULL) || bytes_written != length) {
         logger.error("Failed to write (error {}).", GetLastError());
         disconnect();
         return false;
@@ -135,7 +136,7 @@ std::string Connection::read_response(DWORD timeout_ms) {
 
     while (GetTickCount64() - start_time < timeout_ms) {
         DWORD bytes_read;
-        if (ReadFile(com_port, buffer, sizeof(buffer), &bytes_read, NULL)) {
+        if (ReadFile(com_port.get(), buffer, sizeof(buffer), &bytes_read, NULL)) {
             if (bytes_read > 0) {
                 result.append(reinterpret_cast<char*>(buffer), bytes_read);
                 last_data_time = GetTickCount64();
@@ -156,6 +157,7 @@ std::string Connection::read_response(DWORD timeout_ms) {
 }
 
 void Connection::auto_connect() {
+    disconnect();
     find_com_ports();
 
     const DWORD initial_baud_rate = 115200;
@@ -169,12 +171,12 @@ void Connection::auto_connect() {
         if (h == INVALID_HANDLE_VALUE)
             continue;
 
+        com_port.reset(h);
         if (!configure_com_port(h, initial_baud_rate)) {
-            CloseHandle(h);
+            disconnect();
             continue;
         }
 
-        com_port = h;
         Sleep(100);
 
         if (!write(version_cmd))
