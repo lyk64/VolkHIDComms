@@ -27,6 +27,17 @@ namespace {
     constexpr auto makcu = "Makcu"sv;
     constexpr auto generic = "Generic B+"sv;
 
+    std::string_view button_name(Button button, bool is_makcu) {
+        switch (button) {
+        case Button::Left: return "left";
+        case Button::Right: return "right";
+        case Button::Middle: return "middle";
+        case Button::Side1: return is_makcu ? "ms1" : "side1";
+        case Button::Side2: return is_makcu ? "ms2" : "side2";
+        }
+        std::unreachable();
+    }
+
     std::vector<std::string> com_ports() {
         HKEY key;
         if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DEVICEMAP\\SERIALCOMM", 0, KEY_READ, &key) != ERROR_SUCCESS) return {};
@@ -146,6 +157,7 @@ void Mouse::PortCloser::operator()(void* port) const {
 }
 
 void Mouse::connect() {
+    const std::scoped_lock lock{ mutex };
     if (connecting.exchange(true)) return;
     connect_thread = std::jthread([this] {
         find_device();
@@ -178,8 +190,26 @@ void Mouse::find_device() {
 
 bool Mouse::move(int x, int y) {
     const std::scoped_lock lock{ mutex };
+    return send(std::format("km.move({},{})\r", x, y));
+}
+
+bool Mouse::press(Button button) {
+    return set_button(button, true);
+}
+
+bool Mouse::release(Button button) {
+    return set_button(button, false);
+}
+
+bool Mouse::set_button(Button button, bool down) {
+    const std::scoped_lock lock{ mutex };
+    const auto name = button_name(button, connected_device.starts_with(makcu));
+    return send(std::format("km.{}({:d})\r", name, down));
+}
+
+bool Mouse::send(std::string_view command) {
     if (!port) return false;
-    if (write(port.get(), std::format("km.move({},{})\r", x, y))) return true;
+    if (write(port.get(), command)) return true;
 
     connected_device.clear();
     port.reset();

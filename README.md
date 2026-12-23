@@ -1,5 +1,5 @@
 # VolkHIDComms
-A serial communication library for KMBox-style HID devices, with automatic device detection and mouse movement.
+A serial communication library for KMBox-style HID devices, with automatic device detection, mouse movement and buttons.
 
 ### Currently supports:
 - **Connection management**
@@ -12,7 +12,8 @@ A serial communication library for KMBox-style HID devices, with automatic devic
   - Generic KMBox B+ compatible devices
 
 - **Communication**
-  - Relative mouse movement through `km.move`
+  - Relative mouse movement
+  - Pressing and releasing the left, right, middle and side buttons
 
 ## Usage
 
@@ -33,6 +34,8 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds{ 10 });
 
     mouse.move(10, -5);
+    mouse.press(volk::hid::Button::Left);
+    mouse.release(volk::hid::Button::Left);
 }
 ```
 
