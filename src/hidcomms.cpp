@@ -201,6 +201,28 @@ bool Mouse::release(Button button) {
     return set_button(button, false);
 }
 
+bool Mouse::key_down(Key key) {
+    return send_key("down", key);
+}
+
+bool Mouse::key_up(Key key) {
+    return send_key("up", key);
+}
+
+bool Mouse::key_press(Key key) {
+    return send_key("press", key);
+}
+
+bool Mouse::send_key(std::string_view command, Key key) {
+    const std::scoped_lock lock{ mutex };
+    if (!port) return false;
+    if (!connected_device.starts_with(ferrum) && !connected_device.starts_with(makcu)) {
+        logger.warn("Keyboard input needs a Ferrum or Makcu.");
+        return false;
+    }
+    return send(std::format("km.{}({})\r", command, std::to_underlying(key)));
+}
+
 bool Mouse::set_button(Button button, bool down) {
     const std::scoped_lock lock{ mutex };
     const auto name = button_name(button, connected_device.starts_with(makcu));
