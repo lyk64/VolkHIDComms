@@ -133,7 +133,7 @@ namespace {
         const std::string reply = read_reply(port);
         if (reply.contains("Ferrum")) return ferrum;
         if (reply.contains("MAKCU")) return makcu;
-        return reply.empty() ? ""sv : generic;
+        return reply.contains("km") ? generic : ""sv;
     }
 
     std::string_view identify(HANDLE port) {
