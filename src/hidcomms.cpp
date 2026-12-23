@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <format>
 #include <string_view>
@@ -124,6 +125,11 @@ namespace {
         return reply;
     }
 
+    bool is_text(std::string_view reply) {
+        return std::ranges::any_of(reply, [](unsigned char c) { return std::isalpha(c); }) &&
+               std::ranges::all_of(reply, [](unsigned char c) { return std::isprint(c) || std::isspace(c); });
+    }
+
     std::string_view ask_name(HANDLE port, DWORD baud_rate) {
         if (!set_baud_rate(port, baud_rate)) return {};
         std::this_thread::sleep_for(100ms);
@@ -133,7 +139,7 @@ namespace {
         const std::string reply = read_reply(port);
         if (reply.contains("Ferrum")) return ferrum;
         if (reply.contains("MAKCU")) return makcu;
-        return reply.empty() ? ""sv : generic;
+        return is_text(reply) ? generic : ""sv;
     }
 
     std::string_view identify(HANDLE port) {
